@@ -1,4 +1,4 @@
-# Gradle
+﻿# Gradle
 .gradle/
 gradle-bin/
 gradle-temp.zip
@@ -7,8 +7,8 @@ build/
 # Android
 local.properties
 *.iml
-.apk
-.aab
+*.apk
+*.aab
 
 # IDE
 .idea/
