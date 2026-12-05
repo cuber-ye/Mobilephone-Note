@@ -1,4 +1,4 @@
-package com.notesticky.ui.screen
+﻿package com.notesticky.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -449,36 +453,148 @@ fun NoteEditDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, Int, String) -> Unit
 ) {
-    var content by remember { mutableStateOf(initialContent) }
+    var textFieldValue by remember { mutableStateOf(TextFieldValue(initialContent)) }
     var selectedColor by remember { mutableStateOf(initialColor) }
     var tagsInput by remember { mutableStateOf(initialTags) }
     var showTagInput by remember { mutableStateOf(initialTags.isNotEmpty()) }
+    var showPreview by remember { mutableStateOf(true) }
+
+    val currentText = textFieldValue.text
+    val cursorPos = textFieldValue.selection.start
+    val currentLineIndex = currentText.substring(0, cursorPos).count { it == '\n' }
+    val lines = currentText.split("\n")
+
+    fun modifyLine(patternToToggle: Regex, replacementIfMatch: (String) -> String, replacementIfNoMatch: (String) -> String) {
+        if (lines.isEmpty()) return
+        val targetIndex = currentLineIndex.coerceIn(0, lines.size - 1)
+        val targetLine = lines[targetIndex]
+        val newLine = if (patternToToggle.containsMatchIn(targetLine)) {
+            replacementIfMatch(targetLine)
+        } else {
+            replacementIfNoMatch(targetLine)
+        }
+        val newLines = lines.toMutableList()
+        newLines[targetIndex] = newLine
+        textFieldValue = textFieldValue.copy(
+            text = newLines.joinToString("\n")
+        )
+    }
+
+    fun toggleTodo() {
+        modifyLine(
+            Regex("^\\s*[-*] \\[( |x|X)\\]\\s+"),
+            replacementIfMatch = { it.replace(Regex("^\\s*[-*] \\[( |x|X)\\]\\s+"), "") },
+            replacementIfNoMatch = { "- [ ] " + it.trimStart() }
+        )
+    }
+
+    fun toggleTodoDone() {
+        modifyLine(
+            Regex("^\\s*[-*] \\[x\\]\\s+"),
+            replacementIfMatch = { it.replace(Regex("^\\s*[-*] \\[x\\]\\s+"), "") },
+            replacementIfNoMatch = {
+                val alreadyTodo = Regex("^\\s*[-*] \\[( )\\]\\s+").find(it)
+                if (alreadyTodo != null) {
+                    it.replaceRange(alreadyTodo.range.first, alreadyTodo.range.last + 1, "- [x] ")
+                } else {
+                    "- [x] " + it.trimStart()
+                }
+            }
+        )
+    }
+
+    fun toggleList() {
+        modifyLine(
+            Regex("^\\s*[-*]\\s+"),
+            replacementIfMatch = { it.replace(Regex("^\\s*[-*]\\s+"), "") },
+            replacementIfNoMatch = { "- " + it.trimStart() }
+        )
+    }
+
+    fun wrapSelection(prefix: String, suffix: String = prefix) {
+        val selStart = textFieldValue.selection.start
+        val selEnd = textFieldValue.selection.end
+        val before = currentText.substring(0, selStart)
+        val selected = currentText.substring(selStart, selEnd)
+        val after = currentText.substring(selEnd)
+        val newText = before + prefix + (selected.ifBlank { "文字" }) + suffix + after
+        textFieldValue = textFieldValue.copy(
+            text = newText
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initialContent.isBlank()) "新建便签" else "编辑便签") },
         text = {
             Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    FmtButton("B", bold = true) { content += "**粗体**" }
-                    FmtButton("I", italic = true) { content += "*斜体*" }
-                    FmtButton("•") { content += "\n- 列表项" }
-                    FmtButton("☐") { content += "\n- [ ] 待办" }
-                    FmtButton("✅") { content += "\n- [x] 完成项" }
+                    item { FmtButton("B", bold = true) { wrapSelection("**") } }
+                    item { FmtButton("I", italic = true) { wrapSelection("*") } }
+                    item { FmtButton("•") { toggleList() } }
+                    item { FmtButton("☐") { toggleTodo() } }
+                    item { FmtButton("✅") { toggleTodoDone() } }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
+                    value = textFieldValue,
+                    onValueChange = { textFieldValue = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(260.dp),
-                    placeholder = { Text("写下你的想法...\n用 **粗体** *斜体* - 列表项 来格式化") }
+                        .height(220.dp),
+                    placeholder = { Text("写下你的想法...") }
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showPreview = !showPreview }) {
+                        Text(if (showPreview) "隐藏预览 ▲" else "显示预览 ▼")
+                    }
+                }
+
+                if (showPreview) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(12.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        val blocks = renderContent(currentText)
+                        Column {
+                            blocks.forEachIndexed { i, block ->
+                                if (i > 0 && block.isTodo && blocks.getOrNull(i - 1)?.isTodo == true) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                            .padding(vertical = 2.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                } else if (i > 0 && block.isTodo) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                                Text(
+                                    text = block.text,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
@@ -531,7 +647,7 @@ fun NoteEditDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (content.isNotBlank()) onConfirm(content, selectedColor, tagsInput)
+                    if (currentText.isNotBlank()) onConfirm(currentText, selectedColor, tagsInput)
                 }
             ) {
                 Text("保存")
