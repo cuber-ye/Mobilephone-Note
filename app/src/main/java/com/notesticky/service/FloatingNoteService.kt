@@ -237,6 +237,7 @@ class FloatingNoteService : Service() {
 
     private fun setupEditInteractions(view: View) {
         val editText = view.findViewById<EditText>(R.id.note_content)
+        val rootContainer = view.findViewById<FrameLayout>(R.id.note_container)
 
         editText.setOnClickListener {
             if (!isEditing) {
@@ -245,6 +246,28 @@ class FloatingNoteService : Service() {
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
             }
+        }
+
+        rootContainer.setOnTouchListener { _, event ->
+            if (isEditing && event.action == MotionEvent.ACTION_DOWN) {
+                val loc = IntArray(2)
+                editText.getLocationOnScreen(loc)
+                val ex = loc[0]
+                val ey = loc[1]
+                val ew = editText.width
+                val eh = editText.height
+                val inEditArea = event.rawX >= ex && event.rawX <= ex + ew &&
+                        event.rawY >= ey && event.rawY <= ey + eh
+                if (!inEditArea) {
+                    editText.clearFocus()
+                    val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                    imm.hideSoftInputFromWindow(editText.windowToken, 0)
+                    saveCurrentContent(editText.text.toString())
+                    updatePreview(view.findViewById(R.id.note_preview), editText.text.toString())
+                    setWindowFocusable(false)
+                }
+            }
+            false
         }
 
         editText.setOnFocusChangeListener { _, hasFocus ->
