@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,17 +22,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Start
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,81 +53,201 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.notesticky.data.Note
 import com.notesticky.ui.NoteViewModel
+import com.notesticky.ui.ViewMode
 import com.notesticky.ui.theme.NoteColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun renderRichText(raw: String): AnnotatedString = buildAnnotatedString {
+    val lines = raw.split("\n")
+    data class M(val start: Int, val end: Int, val styleFactory: () -> SpanStyle)
+
+    lines.forEachIndexed { idx, line ->
+        var remaining = line
+
+        val listRegex = Regex("^[-*]\\s+")
+        if (listRegex.containsMatchIn(remaining)) {
+            withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append("• ") }
+            remaining = listRegex.replace(remaining, "")
+        }
+
+        val matches = mutableListOf<M>()
+        Regex("\\*\\*(.+?)\\*\\*").findAll(remaining).forEach {
+            matches.add(M(it.range.first, it.range.last + 1) { SpanStyle(fontWeight = FontWeight.Bold) })
+        }
+        Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)").findAll(remaining).forEach {
+            matches.add(M(it.range.first, it.range.last + 1) { SpanStyle(fontStyle = FontStyle.Italic) })
+        }
+        matches.sortBy { it.start }
+
+        var cursor = 0
+        for (m in matches) {
+            if (m.start > cursor) {
+                append(remaining.substring(cursor, m.start))
+            }
+            val inner = remaining.substring(m.start, m.end)
+            val innerContent = if (inner.startsWith("**")) inner.drop(2).dropLast(2) else inner.drop(1).dropLast(1)
+            withStyle(m.styleFactory()) { append(innerContent) }
+            cursor = m.end
+        }
+        if (cursor < remaining.length) {
+            append(remaining.substring(cursor))
+        }
+
+        if (idx < lines.size - 1) append("\n")
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NoteListScreen(
     viewModel: NoteViewModel,
     onStartFloating: () -> Unit
 ) {
     val notes by viewModel.notes.collectAsState()
+    val viewMode by viewModel.viewMode.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val allTags by viewModel.allTags.collectAsState()
+    val selectedTag by viewModel.selectedTag.collectAsState()
+
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<Note?>(null) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("便签") },
+                title = {
+                    Text(
+                        when (viewMode) {
+                            ViewMode.NORMAL -> "便签"
+                            ViewMode.TRASH -> "回收站"
+                        }
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 ),
                 actions = {
-                    IconButton(onClick = onStartFloating) {
-                        Icon(Icons.Default.Start, contentDescription = "启动悬浮窗")
+                    if (viewMode == ViewMode.NORMAL) {
+                        IconButton(onClick = onStartFloating) {
+                            Icon(Icons.Default.Start, contentDescription = "启动悬浮窗")
+                        }
+                        IconButton(onClick = { viewModel.switchToTrash() }) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = "回收站")
+                        }
+                    } else {
+                        IconButton(onClick = { viewModel.switchToNormal() }) {
+                            Icon(Icons.Default.Restore, contentDescription = "返回")
+                        }
+                        IconButton(onClick = { showEmptyTrashConfirm = true }) {
+                            Icon(Icons.Default.DeleteForever, contentDescription = "清空回收站")
+                        }
                     }
                 }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showCreateDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "新建便签")
+            if (viewMode == ViewMode.NORMAL) {
+                FloatingActionButton(onClick = { showCreateDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "新建便签")
+                }
             }
         }
     ) { padding ->
-        if (notes.isEmpty()) {
-            Box(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { viewModel.setSearchQuery(it) },
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "还没有便签",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "点击右下角 + 新建第一个便签",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                placeholder = { Text("搜索便签...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true
+            )
+
+            if (viewMode == ViewMode.NORMAL && allTags.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    allTags.forEach { tag ->
+                        FilterChip(
+                            selected = selectedTag == tag,
+                            onClick = { viewModel.setSelectedTag(tag) },
+                            label = { Text("#$tag") }
+                        )
+                    }
+                    if (selectedTag.isNotEmpty()) {
+                        TextButton(onClick = { viewModel.setSelectedTag("") }) {
+                            Text("清除筛选")
+                        }
+                    }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(items = notes, key = { it.id }) { note ->
-                    NoteItem(
-                        note = note,
-                        onPinClick = { viewModel.togglePin(note) },
-                        onEditClick = { editingNote = note },
-                        onDeleteClick = { viewModel.deleteNote(note) }
-                    )
+
+            if (notes.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = when (viewMode) {
+                                ViewMode.NORMAL -> if (searchQuery.isNotEmpty()) "没找到相关便签" else "还没有便签"
+                                ViewMode.TRASH -> "回收站是空的"
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = when (viewMode) {
+                                ViewMode.NORMAL -> "点击右下角 + 新建第一个便签"
+                                ViewMode.TRASH -> "删除的便签会出现在这里"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(items = notes, key = { it.id }) { note ->
+                        NoteItem(
+                            note = note,
+                            isTrash = viewMode == ViewMode.TRASH,
+                            onPinClick = { viewModel.togglePin(note) },
+                            onEditClick = { editingNote = note },
+                            onDeleteClick = { viewModel.deleteNote(note) },
+                            onRestoreClick = { viewModel.restoreNote(note) },
+                            onPermanentlyDeleteClick = { viewModel.permanentlyDelete(note) }
+                        )
+                    }
                 }
             }
         }
@@ -128,9 +256,11 @@ fun NoteListScreen(
     if (showCreateDialog) {
         NoteEditDialog(
             initialContent = "",
+            initialColor = 0,
+            initialTags = "",
             onDismiss = { showCreateDialog = false },
-            onConfirm = { content, colorIndex ->
-                viewModel.createNote(content, colorIndex)
+            onConfirm = { content, colorIndex, tags ->
+                viewModel.createNote(content, colorIndex, tags)
                 showCreateDialog = false
             }
         )
@@ -140,21 +270,43 @@ fun NoteListScreen(
         NoteEditDialog(
             initialContent = note.content,
             initialColor = note.colorIndex,
+            initialTags = note.tags,
             onDismiss = { editingNote = null },
-            onConfirm = { content, colorIndex ->
-                viewModel.updateNote(note, newContent = content, newColor = colorIndex)
+            onConfirm = { content, colorIndex, tags ->
+                viewModel.updateNote(note, newContent = content, newColor = colorIndex, newTags = tags)
                 editingNote = null
+            }
+        )
+    }
+
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("清空回收站") },
+            text = { Text("确定要永久删除回收站里的所有便签吗？此操作不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.emptyTrash()
+                    showEmptyTrashConfirm = false
+                }) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("取消") }
             }
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoteItem(
     note: Note,
+    isTrash: Boolean,
     onPinClick: () -> Unit,
     onEditClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onRestoreClick: () -> Unit,
+    onPermanentlyDeleteClick: () -> Unit
 ) {
     val bgColor = NoteColors.getOrElse(note.colorIndex) { NoteColors[0] }
     val dateFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
@@ -166,15 +318,15 @@ fun NoteItem(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.Top) {
                 Text(
-                    text = note.content,
+                    text = renderRichText(note.content),
                     modifier = Modifier.weight(1f),
-                    maxLines = 3,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium
                 )
-                if (note.isPinned) {
+                if (!isTrash && note.isPinned) {
                     Icon(
                         Icons.Default.PushPin,
                         contentDescription = "已置顶",
@@ -183,6 +335,28 @@ fun NoteItem(
                     )
                 }
             }
+
+            if (note.tagList().isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    note.tagList().forEach { tag ->
+                        Text(
+                            text = "#$tag",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    RoundedCornerShape(4.dp)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -190,23 +364,32 @@ fun NoteItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = dateFormat.format(Date(note.updatedAt)),
+                    text = dateFormat.format(Date(if (isTrash) note.deletedAt ?: note.updatedAt else note.updatedAt)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row {
-                    IconButton(onClick = onPinClick) {
-                        Icon(
-                            Icons.Default.PushPin,
-                            contentDescription = "置顶",
-                            tint = if (note.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onEditClick) {
-                        Icon(Icons.Default.Edit, contentDescription = "编辑")
-                    }
-                    IconButton(onClick = onDeleteClick) {
-                        Icon(Icons.Default.Delete, contentDescription = "删除")
+                    if (!isTrash) {
+                        IconButton(onClick = onPinClick) {
+                            Icon(
+                                Icons.Default.PushPin,
+                                contentDescription = "置顶",
+                                tint = if (note.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onEditClick) {
+                            Icon(Icons.Default.Edit, contentDescription = "编辑")
+                        }
+                        IconButton(onClick = onDeleteClick) {
+                            Icon(Icons.Default.Delete, contentDescription = "删除")
+                        }
+                    } else {
+                        IconButton(onClick = onRestoreClick) {
+                            Icon(Icons.Default.Restore, contentDescription = "恢复")
+                        }
+                        IconButton(onClick = onPermanentlyDeleteClick) {
+                            Icon(Icons.Default.DeleteForever, contentDescription = "永久删除")
+                        }
                     }
                 }
             }
@@ -214,35 +397,59 @@ fun NoteItem(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NoteEditDialog(
     initialContent: String,
     initialColor: Int = 0,
+    initialTags: String = "",
     onDismiss: () -> Unit,
-    onConfirm: (String, Int) -> Unit
+    onConfirm: (String, Int, String) -> Unit
 ) {
     var content by remember { mutableStateOf(initialContent) }
     var selectedColor by remember { mutableStateOf(initialColor) }
+    var tagsInput by remember { mutableStateOf(initialTags) }
+    var showTagInput by remember { mutableStateOf(initialTags.isNotEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initialContent.isBlank()) "新建便签" else "编辑便签") },
         text = {
             Column {
-                androidx.compose.material3.OutlinedTextField(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FmtButton("B", bold = true) { content += "**粗体**" }
+                    FmtButton("I", italic = true) { content += "*斜体*" }
+                    FmtButton("•") { content += "\n- 列表项" }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp),
-                    placeholder = { Text("写下你的想法...") }
+                        .height(260.dp),
+                    placeholder = { Text("写下你的想法...\n用 **粗体** *斜体* - 列表项 来格式化") }
                 )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("选择颜色：", style = MaterialTheme.typography.labelMedium)
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("选择颜色：", style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = { showTagInput = !showTagInput }) {
+                        Text(if (showTagInput) "隐藏标签" else "+ 标签")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     NoteColors.take(6).forEachIndexed { index, color ->
                         Box(
@@ -263,12 +470,23 @@ fun NoteEditDialog(
                         )
                     }
                 }
+
+                if (showTagInput) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = tagsInput,
+                        onValueChange = { tagsInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("标签（用逗号分隔，如：工作, 学习）") },
+                        singleLine = true
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (content.isNotBlank()) onConfirm(content, selectedColor)
+                    if (content.isNotBlank()) onConfirm(content, selectedColor, tagsInput)
                 }
             ) {
                 Text("保存")
@@ -280,4 +498,19 @@ fun NoteEditDialog(
             }
         }
     )
+}
+
+@Composable
+private fun FmtButton(label: String, bold: Boolean = false, italic: Boolean = false, onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(
+        onClick = onClick,
+        modifier = Modifier.height(36.dp)
+    ) {
+        Text(
+            text = label,
+            fontWeight = if (bold) FontWeight.Bold else null,
+            fontStyle = if (italic) FontStyle.Italic else null,
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
 }

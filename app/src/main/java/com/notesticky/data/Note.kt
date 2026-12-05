@@ -9,6 +9,10 @@ data class Note(
     val content: String,
     val colorIndex: Int = 0,
     val isPinned: Boolean = false,
+    val tags: String = "",
+    val deletedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    fun tagList(): List<String> = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+}
