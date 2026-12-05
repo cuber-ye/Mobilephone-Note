@@ -71,44 +71,65 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun renderRichText(raw: String): AnnotatedString = buildAnnotatedString {
+data class RenderBlock(val text: AnnotatedString, val isTodo: Boolean = false, val todoDone: Boolean = false)
+
+private fun renderContent(raw: String): List<RenderBlock> {
+    val blocks = mutableListOf<RenderBlock>()
     val lines = raw.split("\n")
-    data class M(val start: Int, val end: Int, val styleFactory: () -> SpanStyle)
+    val todoRegex = Regex("^\\s*[-*] \\[( |x|X)\\]\\s+")
 
-    lines.forEachIndexed { idx, line ->
-        var remaining = line
-
-        val listRegex = Regex("^[-*]\\s+")
-        if (listRegex.containsMatchIn(remaining)) {
-            withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append("• ") }
-            remaining = listRegex.replace(remaining, "")
-        }
-
+    fun lineToAnnotated(line: String): AnnotatedString = buildAnnotatedString {
+        data class M(val start: Int, val end: Int, val styleFactory: () -> SpanStyle)
         val matches = mutableListOf<M>()
-        Regex("\\*\\*(.+?)\\*\\*").findAll(remaining).forEach {
+        Regex("\\*\\*(.+?)\\*\\*").findAll(line).forEach {
             matches.add(M(it.range.first, it.range.last + 1) { SpanStyle(fontWeight = FontWeight.Bold) })
         }
-        Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)").findAll(remaining).forEach {
+        Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)").findAll(line).forEach {
             matches.add(M(it.range.first, it.range.last + 1) { SpanStyle(fontStyle = FontStyle.Italic) })
         }
         matches.sortBy { it.start }
 
         var cursor = 0
         for (m in matches) {
-            if (m.start > cursor) {
-                append(remaining.substring(cursor, m.start))
-            }
-            val inner = remaining.substring(m.start, m.end)
+            if (m.start > cursor) append(line.substring(cursor, m.start))
+            val inner = line.substring(m.start, m.end)
             val innerContent = if (inner.startsWith("**")) inner.drop(2).dropLast(2) else inner.drop(1).dropLast(1)
             withStyle(m.styleFactory()) { append(innerContent) }
             cursor = m.end
         }
-        if (cursor < remaining.length) {
-            append(remaining.substring(cursor))
-        }
-
-        if (idx < lines.size - 1) append("\n")
+        if (cursor < line.length) append(line.substring(cursor))
     }
+
+    lines.forEach { line ->
+        val todoMatch = todoRegex.find(line)
+        if (todoMatch != null) {
+            val done = todoMatch.groupValues[1].lowercase() == "x"
+            val content = line.substring(todoMatch.range.last + 1)
+            val prefix = if (done) "✅  " else "⬜  "
+            val styled = buildAnnotatedString {
+                append(prefix)
+                if (done) {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = androidx.compose.ui.graphics.Color.Gray)) {
+                        append(lineToAnnotated(content))
+                    }
+                } else {
+                    append(lineToAnnotated(content))
+                }
+            }
+            blocks.add(RenderBlock(styled, isTodo = true, todoDone = done))
+        } else {
+            val bulletRegex = Regex("^[-*]\\s+")
+            val remaining = bulletRegex.replace(line, "")
+            val styled = buildAnnotatedString {
+                if (bulletRegex.containsMatchIn(line)) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append("• ") }
+                }
+                append(lineToAnnotated(remaining))
+            }
+            blocks.add(RenderBlock(styled))
+        }
+    }
+    return blocks
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -319,13 +340,35 @@ fun NoteItem(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    text = renderRichText(note.content),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    val blocks = renderContent(note.content)
+                    val maxBlocks = if (blocks.size > 6) 6 else blocks.size
+                    blocks.take(maxBlocks).forEachIndexed { i, block ->
+                        if (i > 0 && block.isTodo && blocks.getOrNull(i - 1)?.isTodo == true) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    .padding(vertical = 2.dp)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        } else if (i > 0 && block.isTodo) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                        Text(
+                            text = block.text,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (blocks.size > maxBlocks) {
+                        Text(
+                            text = "...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (!isTrash && note.isPinned) {
                     Icon(
                         Icons.Default.PushPin,
@@ -423,6 +466,8 @@ fun NoteEditDialog(
                     FmtButton("B", bold = true) { content += "**粗体**" }
                     FmtButton("I", italic = true) { content += "*斜体*" }
                     FmtButton("•") { content += "\n- 列表项" }
+                    FmtButton("☐") { content += "\n- [ ] 待办" }
+                    FmtButton("✅") { content += "\n- [x] 完成项" }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
 

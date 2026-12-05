@@ -18,6 +18,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -45,6 +46,7 @@ class FloatingNoteService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var isExpanded = false
     private var currentColorIndex = 0
+    private var isEditing = false
 
     companion object {
         const val CHANNEL_ID = "note_sticky_floating"
@@ -154,6 +156,17 @@ class FloatingNoteService : Service() {
         container.background = makeRoundedBackground(color)
     }
 
+    private fun setWindowFocusable(focusable: Boolean) {
+        val p = params ?: return
+        if (focusable) {
+            p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        windowManager.updateViewLayout(floatingView, p)
+        isEditing = focusable
+    }
+
     @SuppressLint("InflateParams")
     private fun showFloatingView() {
         if (floatingView != null) return
@@ -190,6 +203,7 @@ class FloatingNoteService : Service() {
             setupCollapseExpand(view)
             setupContentSave(view)
             setupColors(view)
+            setupEditInteractions(view)
         }
 
         windowManager.addView(floatingView, params)
@@ -221,6 +235,29 @@ class FloatingNoteService : Service() {
         expandBtn.rotation = if (isExpanded) 180f else 0f
     }
 
+    private fun setupEditInteractions(view: View) {
+        val editText = view.findViewById<EditText>(R.id.note_content)
+
+        editText.setOnClickListener {
+            if (!isEditing) {
+                setWindowFocusable(true)
+                editText.requestFocus()
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+
+        editText.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus && isEditing) {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.hideSoftInputFromWindow(editText.windowToken, 0)
+                saveCurrentContent(editText.text.toString())
+                updatePreview(view.findViewById(R.id.note_preview), editText.text.toString())
+                setWindowFocusable(false)
+            }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun setupDrag(view: View) {
         val header = view.findViewById<View>(R.id.drag_handle)
@@ -230,6 +267,7 @@ class FloatingNoteService : Service() {
         var initialTouchY = 0f
 
         header.setOnTouchListener { _, event ->
+            if (isEditing) return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params!!.x
@@ -258,6 +296,7 @@ class FloatingNoteService : Service() {
         var startTouchY = 0f
 
         resizeHandle.setOnTouchListener { _, event ->
+            if (isEditing) return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startWidth = params!!.width
@@ -267,7 +306,6 @@ class FloatingNoteService : Service() {
                     return@setOnTouchListener true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val density = resources.displayMetrics.density
                     val newWidth = max(MIN_SIZE, startWidth + (event.rawX - startTouchX).toInt())
                     val newHeight = max(MIN_SIZE, startHeight + (event.rawY - startTouchY).toInt())
                     params!!.width = newWidth
@@ -287,28 +325,23 @@ class FloatingNoteService : Service() {
 
         var lastClickTime = 0L
         header.setOnClickListener {
+            if (isEditing) return@setOnClickListener
             val now = System.currentTimeMillis()
             if (now - lastClickTime < 300) {
                 toggleExpand()
             }
             lastClickTime = now
         }
-        expandBtn.setOnClickListener { toggleExpand() }
+        expandBtn.setOnClickListener {
+            if (isEditing) return@setOnClickListener
+            toggleExpand()
+        }
 
         val closeBtn = view.findViewById<ImageView>(R.id.btn_close)
         closeBtn.setOnClickListener { stopSelf() }
     }
 
     private fun setupContentSave(view: View) {
-        val editText = view.findViewById<EditText>(R.id.note_content)
-        val tvPreview = view.findViewById<TextView>(R.id.note_preview)
-
-        editText.setOnFocusChangeListener { _, hasFocus ->
-            if (!hasFocus) {
-                saveCurrentContent(editText.text.toString())
-                updatePreview(tvPreview, editText.text.toString())
-            }
-        }
     }
 
     private fun setupColors(view: View) {
