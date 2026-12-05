@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="note_yellow">#FFF9C4</color>
+    <color name="note_green">#D7E8D3</color>
+    <color name="note_blue">#B3E5FC</color>
+    <color name="note_purple">#E1BEE7</color>
+    <color name="note_peach">#FFCCBC</color>
+    <color name="note_pink">#F8BBD0</color>
+</resources>

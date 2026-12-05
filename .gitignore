@@ -1,0 +1,24 @@
+# Gradle
+.gradle/
+gradle-bin/
+gradle-temp.zip
+build/
+
+# Android
+local.properties
+*.iml
+.apk
+.aab
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
